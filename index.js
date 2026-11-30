@@ -11,6 +11,8 @@ app.use(express.json({ limit: '20mb' }));
 
 app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'aivorah-schedule-service' }));
 
+// Before /schedule so "week-at-a-glance" is never read as an event id.
+app.use('/schedule/week-at-a-glance', require('./routes/weekAtAGlance'));
 app.use('/schedule', require('./routes/schedule'));
 app.use('/timetable', require('./routes/timetable'));
 

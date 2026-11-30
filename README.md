@@ -49,6 +49,11 @@ Runs on `PORT` (default `3009`).
 - `DELETE /schedule/:id` — delete an event
 - `GET /schedule/tags` — static tag/color definitions
 - `GET /schedule/ical?studentId=&email=&role=` — subscribe/download .ics feed
+- `GET /schedule/week-at-a-glance?weekStart=&today=&tz=&childId=&classKey=` — Week at a
+  Glance for the signed-in student / parent (one linked child) / teacher (one own class).
+  Needs `Authorization: Bearer <Firebase ID token>`; who may see what is decided from the
+  token, never from ids in the query. Reads assignments, submissions, challenges,
+  schedule events and topic attempts — stores nothing. See `routes/weekAtAGlance.js`.
 - `GET /health`
 
 ## Branching
