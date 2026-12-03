@@ -10,6 +10,7 @@ const {
 } = require('../services/schedule');
 const { notifyScheduleEvent } = require('../services/notify');
 const { buildICalendar } = require('../services/icalExport');
+const { requireUser } = require('../middleware/auth');
 
 // ── GET /schedule/teacher?date=YYYY-MM-DD&email=... ──────────────────────────
 // schedule_events is the single source of truth for the calendar — assignment
@@ -165,7 +166,7 @@ router.get('/event/:id', async (req, res) => {
 });
 
 // ── POST /schedule ───────────────────────────────────────────
-router.post('/', async (req, res) => {
+async function createScheduleEvent(req, res) {
   const { title, date, startTime, endTime, type = 'study', note, studentId, createdBy, tag, assignmentId, creatorEmail } = req.body;
   if (!title || !date || !startTime || !studentId) {
     return res.status(400).json({ error: 'title, date, startTime, studentId required' });
@@ -175,8 +176,8 @@ router.post('/', async (req, res) => {
     // Needed to scope 'all'-student events to just this creator's own linked
     // students (see GET /schedule etc.) — without it, a teacher's "all students"
     // event was visible to every student in the database, not just their class.
-    let creatorId = null;
-    if (creatorEmail) {
+    let creatorId = req.teacherWorkspace ? req.user.id : null;
+    if (creatorEmail && !creatorId) {
       const { data: creatorRow } = await supabase.from('users').select('id').eq('email', creatorEmail.toLowerCase().trim()).maybeSingle();
       creatorId = creatorRow?.id || null;
     }
@@ -203,7 +204,28 @@ router.post('/', async (req, res) => {
 
     notifyScheduleEvent({ event: data, createdBy, creatorEmail });
   } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}
+
+async function teacherWorkspace(req, res, next) {
+  if (req.user.role !== 'teacher' || req.user.status === 'archived') return res.status(403).json({ error: 'Teacher access required.' });
+  const studentId = req.body?.studentId;
+  try {
+    if (studentId && studentId !== 'all') {
+      const { data, error } = await supabase.from('teacher_student').select('student_id')
+        .eq('teacher_id', req.user.id).eq('student_id', studentId).limit(1);
+      if (error) throw error;
+      if (!data?.length) return res.status(403).json({ error: 'Choose a student linked to your account.' });
+    }
+    req.teacherWorkspace = true;
+    if (req.method === 'POST') req.body = { ...req.body, createdBy: 'teacher', creatorEmail: req.user.email };
+    next();
+  } catch {
+    res.status(500).json({ error: 'Could not verify event access.' });
+  }
+}
+
+router.post('/teacher/events', requireUser, teacherWorkspace, createScheduleEvent);
+router.post('/', createScheduleEvent);
 
 // ── PATCH / PUT /schedule/:id ────────────────────────────────
 async function handleUpdateSchedule(req, res) {
@@ -221,24 +243,35 @@ async function handleUpdateSchedule(req, res) {
     if (tag !== undefined) updates.tag = tag;
     if (isCompleted !== undefined) updates.isCompleted = !!isCompleted;
     if (studentId !== undefined) updates.student_id = studentId;
-    const { data, error } = await supabase.from('schedule_events').update(updates).eq('id', id).select().single();
+    let query = supabase.from('schedule_events').update(updates).eq('id', id);
+    if (req.teacherWorkspace) query = query.eq('created_by_id', req.user.id).is('assignment_id', null).is('challenge_id', null);
+    const selected = query.select();
+    const { data, error } = await (req.teacherWorkspace ? selected.maybeSingle() : selected.single());
     if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Editable event not found.' });
     res.json(mapRow(data));
   } catch (err) { res.status(500).json({ error: err.message }); }
 }
 
+router.patch('/teacher/events/:id', requireUser, teacherWorkspace, handleUpdateSchedule);
 router.patch('/:id', handleUpdateSchedule);
 router.put('/:id', handleUpdateSchedule);
 
 // ── DELETE /schedule/:id ─────────────────────────────────────
-router.delete('/:id', async (req, res) => {
+async function deleteScheduleEvent(req, res) {
   const { id } = req.params;
   try {
-    const { error } = await supabase.from('schedule_events').delete().eq('id', id);
+    let query = supabase.from('schedule_events').delete().eq('id', id);
+    if (req.teacherWorkspace) query = query.eq('created_by_id', req.user.id).is('assignment_id', null).is('challenge_id', null).select('id');
+    const { data, error } = await query;
     if (error) throw error;
+    if (req.teacherWorkspace && !data?.length) return res.status(404).json({ error: 'Editable event not found.' });
     res.json({ ok: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}
+
+router.delete('/teacher/events/:id', requireUser, teacherWorkspace, deleteScheduleEvent);
+router.delete('/:id', deleteScheduleEvent);
 
 router.get('/tags', (req, res) => {
   res.json({

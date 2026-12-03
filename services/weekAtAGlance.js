@@ -29,9 +29,9 @@ function addDays(iso, n) {
 }
 
 // Monday-based week containing `anyDate`.
-function weekBounds(anyDate) {
+function weekBounds(anyDate, firstDay = 1) {
   const t = new Date(`${anyDate}T00:00:00Z`);
-  const dow = (t.getUTCDay() + 6) % 7; // Mon=0 … Sun=6
+  const dow = (t.getUTCDay() - firstDay + 7) % 7;
   const start = addDays(anyDate, -dow);
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   return { start, end: days[6], days };
@@ -307,7 +307,7 @@ function buildStudentWeek({ student, rows, week, today, tz = 0, viewer = 'studen
  *  rows.events          this teacher's schedule_events this week
  *  rows.attempts        class students' topic_attempts around the week
  */
-function buildTeacherWeek({ teacher, rows, week, today, tz = 0 }) {
+function buildTeacherWeek({ teacher, rows, week, today, tz = 0, includeEventDetails = false }) {
   const students = rows.students || [];
   const studentIds = new Set(students.map((s) => s.id));
   const byId = new Map(students.map((s) => [s.id, s]));
@@ -417,7 +417,15 @@ function buildTeacherWeek({ teacher, rows, week, today, tz = 0 }) {
     if (e.created_by_id !== teacher.id) continue;
     if (e.student_id !== 'all' && !studentIds.has(e.student_id)) continue;
     seenEvents.add(e.id);
-    items.push(eventItem(e));
+    const item = eventItem(e);
+    items.push(includeEventDetails ? {
+      ...item,
+      event: {
+        id: e.id, title: item.title, date: e.event_date, startTime: e.start_time, endTime: e.end_time || '',
+        type: item.eventType, note: e.note || '', studentId: e.student_id, studentName: byId.get(e.student_id)?.name,
+        createdBy: e.created_by || 'teacher', tag: e.tag || null, createdAt: e.created_at,
+      },
+    } : item);
   }
   sortItems(items);
 

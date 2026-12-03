@@ -35,6 +35,11 @@ function createFake() {
     };
     add('select');
     add('order');
+    add('limit');
+    let mutation;
+    chain.insert = (row) => { mutation = { kind: 'insert', row }; return chain; };
+    chain.update = (row) => { mutation = { kind: 'update', row }; return chain; };
+    chain.delete = () => { mutation = { kind: 'delete' }; return chain; };
     add('eq', (c, v) => (r) => String(r[c]) === String(v));
     add('neq', (c, v) => (r) => String(r[c]) !== String(v));
     add('in', (c, arr) => (r) => arr.map(String).includes(String(r[c])));
@@ -44,7 +49,17 @@ function createFake() {
     add('is', (c, v) => (r) => (v === null ? r[c] === null || r[c] === undefined : r[c] === v));
     add('or', (expr) => { const parts = parseOr(expr); return (r) => parts.some((p) => matchOne(r, p)); });
 
-    const rows = () => (fake.tables[table] || []).filter((r) => filters.every((f) => f(r)));
+    const rows = () => {
+      const existing = fake.tables[table] || [];
+      if (mutation?.kind === 'insert') {
+        fake.tables[table] = [...existing, mutation.row];
+        return [mutation.row];
+      }
+      const matching = existing.filter(r => filters.every(f => f(r)));
+      if (mutation?.kind === 'update') matching.forEach(row => Object.assign(row, mutation.row));
+      if (mutation?.kind === 'delete') fake.tables[table] = existing.filter(row => !matching.includes(row));
+      return matching;
+    };
     chain.maybeSingle = () => Promise.resolve({ data: rows()[0] || null, error: null });
     chain.single = () => Promise.resolve({ data: rows()[0] || null, error: null });
     chain.then = (resolve, reject) => Promise.resolve({ data: rows(), error: null }).then(resolve, reject);

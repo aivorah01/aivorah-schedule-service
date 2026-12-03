@@ -31,13 +31,13 @@ function serverToday(tz) {
   return new Date(Date.now() - tz * 60000).toISOString().slice(0, 10);
 }
 
-function readQuery(q) {
+function readQuery(q, teacherCalendar) {
   const tzNum = Number(q.tz);
   const tz = Number.isFinite(tzNum) && Math.abs(tzNum) <= 840 ? Math.round(tzNum) : 0;
   if (q.weekStart !== undefined && !isIsoDate(q.weekStart)) return { error: 'weekStart must be YYYY-MM-DD' };
   if (q.today !== undefined && !isIsoDate(q.today)) return { error: 'today must be YYYY-MM-DD' };
   const today = q.today || serverToday(tz);
-  const week = weekBounds(q.weekStart || today);
+  const week = weekBounds(q.weekStart || today, teacherCalendar ? 0 : 1);
   return { tz, today, week };
 }
 
@@ -46,7 +46,8 @@ function studentCard(s) {
 }
 
 router.get('/', requireUser, async (req, res) => {
-  const parsed = readQuery(req.query);
+  const teacherCalendar = req.user.role === 'teacher' && req.query.view === 'teacher-calendar';
+  const parsed = readQuery(req.query, teacherCalendar);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
   const { tz, today, week } = parsed;
   const user = req.user;
@@ -76,10 +77,15 @@ router.get('/', requireUser, async (req, res) => {
       const picked = pickOption(classes, req.query.classKey, (c) => c.key);
       if (!picked) return res.status(403).json({ error: 'That class is not one of yours' });
       const options = classes.map(({ key, grade, section, label, homeroom }) => ({ key, grade, section, label, homeroom }));
-      if (picked.none) return res.json({ ...base, classes: options, class: null, ...emptyWeek(week, today, true) });
+      if (picked.none) {
+        const built = teacherCalendar
+          ? buildTeacherWeek({ teacher: user, rows: { events: await data.standaloneTeacherEvents(user.id, week) }, week, today, tz, includeEventDetails: true })
+          : emptyWeek(week, today, true);
+        return res.json({ ...base, classes: options, class: null, ...built });
+      }
       const cls = picked.option;
       const rows = await data.loadTeacherRows(user, cls, linked, week);
-      const built = buildTeacherWeek({ teacher: user, rows, week, today, tz });
+      const built = buildTeacherWeek({ teacher: user, rows, week, today, tz, includeEventDetails: teacherCalendar });
       return res.json({
         ...base,
         classes: options,

@@ -3,6 +3,7 @@
 // Firebase token checks and Supabase (an in-memory fake that applies filters).
 
 jest.mock('../../services/supabase', () => require('../helpers/fakeSupabase').createFake());
+jest.mock('../../services/notify', () => ({ notifyScheduleEvent: jest.fn() }));
 jest.mock('../../services/firebaseAdmin', () => {
   const tokens = {
     'tok-student': 'asha@student.test',
@@ -79,6 +80,30 @@ const get = (token, query = {}) => {
   const r = request(app).get(URL).query({ ...Q, ...query });
   return token ? r.set('Authorization', `Bearer ${token}`) : r;
 };
+
+test('teacher Calendar and Week share Sunday-based items, scoped updates and no mirrored deadlines', async () => {
+  const query = { view: 'teacher-calendar', weekStart: '2026-11-22', classKey: 'Grade 6|A' };
+  const teacher = { Authorization: 'Bearer tok-teacher' };
+  const first = await get('tok-teacher', query);
+  expect(first.status).toBe(200);
+  expect(first.body.week).toMatchObject({ start: '2026-11-22', end: '2026-11-28' });
+  expect(first.body.items.find(item => item.id === 'event:e2').event).toMatchObject({ title: 'Maths lesson', studentId: 'all' });
+  expect(first.body.items.some(item => item.id === 'event:e1' || item.id === 'event:e4')).toBe(false);
+
+  const post = { title: 'Sunday session', date: '2026-11-22', startTime: '09:00', endTime: '10:00', studentId: 's1', creatorEmail: 'admin@school.test' };
+  expect((await request(app).post('/schedule/teacher/events').send(post)).status).toBe(401);
+  expect((await request(app).post('/schedule/teacher/events').set(teacher).send({ ...post, studentId: 's9' })).status).toBe(403);
+  const created = await request(app).post('/schedule/teacher/events').set(teacher).send(post);
+  expect(created.status).toBe(200);
+  const id = created.body.id;
+  expect((await get('tok-teacher', query)).body.items.filter(item => item.sourceId === id)).toHaveLength(1);
+  expect((await request(app).patch('/schedule/teacher/events/e4').set(teacher).send({ title: 'Other teacher' })).status).toBe(404);
+  expect((await request(app).delete('/schedule/teacher/events/e1').set(teacher)).status).toBe(404);
+  expect((await request(app).patch(`/schedule/teacher/events/${id}`).set(teacher).send({ title: 'Updated session', date: '2026-11-23' })).status).toBe(200);
+  expect((await get('tok-teacher', query)).body.items.find(item => item.sourceId === id)).toMatchObject({ title: 'Updated session', date: '2026-11-23' });
+  expect((await request(app).delete(`/schedule/teacher/events/${id}`).set(teacher)).status).toBe(200);
+  expect((await get('tok-teacher', query)).body.items.some(item => item.sourceId === id)).toBe(false);
+});
 
 describe('sign-in and roles', () => {
   test('401 without a token', async () => {

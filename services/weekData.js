@@ -176,4 +176,9 @@ async function loadTeacherRows(teacher, cls, linked, week) {
   };
 }
 
-module.exports = { linkedChildren, loadStudentRows, teacherClasses, loadTeacherRows };
+async function standaloneTeacherEvents(teacherId, week) {
+  return must(await supabase.from('schedule_events').select(EVENT_COLUMNS)
+    .eq('created_by_id', teacherId).eq('student_id', 'all').gte('event_date', week.start).lte('event_date', week.end), 'schedule_events');
+}
+
+module.exports = { linkedChildren, loadStudentRows, teacherClasses, loadTeacherRows, standaloneTeacherEvents };
